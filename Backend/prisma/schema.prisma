@@ -1,0 +1,456 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+//User Table
+model User {
+  id  Int @id @default(autoincrement()) // Set id As a Primary Key(@id) and autoincrement
+  name  String
+  email String  @unique
+  password  String
+  role  Role  @default(CUSTOMER) 
+  createdAt DateTime  @default(now())
+
+  loginAttempts Int @default(0) // To track number of failed attempts
+  lockUntil DateTime? // Optional (depending of if the login was unsuccessful) lockout expiration timestamp
+  lockoutCount  Int @default(0) //Tracks how many times the user has been locked out
+
+  customerProfile CustomerProfile?
+  employeeProfile EmployeeProfile?
+  driverReports DriverReport[] @relation("DriverReports")
+  driverLoads DriverLoad[]
+  fixedSalarySetting fixedSalarySetting[]
+  passwordReset PasswordReset[]
+  expense Expense[]
+  announcement Announcement[]
+  screeningCode ScreeningCode[]
+
+  // RELATIONS
+  supervisorCreatedReports DriverReport[] @relation("SupervisorCreatedReports")
+  driverReportAudit DriverReportAudit[]
+  baggingRecordAudit BaggingRecordAudit[]
+  baggingRecord BaggingRecord[] @relation("BaggerApprovals")
+
+
+  supervisorCreatedBags BaggingRecord[] @relation("SupervisorCreatedBags")
+
+  // Backlog relations
+  backlogRequestsCreated BacklogRequest[] @relation("BacklogRequestSupervisor")
+  backlogRequestsManaged BacklogRequest[] @relation("BacklogRequestManager")
+}
+
+//Goes through to make sure it is one of these
+enum Role {
+  CUSTOMER
+  EMPLOYEE
+  MANAGER // Superuser. Has access to everything
+  SUPERVISOR // An elevated employee to be inputting the data/records
+}
+
+//Customer Profile Table
+model CustomerProfile {
+  id  Int @id @default(autoincrement())
+  userId  Int @unique
+  address String
+  phone String
+  // order Order[] //To Do later
+  user  User  @relation(fields: [userId],references: [id])
+
+}
+
+//Employee Profile Table
+model EmployeeProfile {
+  id  Int @id @default(autoincrement())
+  userId  Int @unique
+  department  String
+  salary  Float?
+  phone String
+
+  user  User  @relation(fields: [userId], references: [id])
+
+  //Salary Section
+  salaryAdvance  SalaryAdvance[]
+  salaryRecord  SalaryRecord[]
+  bagDeliveryRecord BagDeliveryRecord[]
+  palletingRecord  PalletingRecord[]
+
+  // This links this employee (as an assistant) to multiple driver reports
+  assistantReports  DriverReportAssistant[] @relation("AssistantReports")
+
+}
+
+// model Order {
+//   id  Int @id @default(autoincrement())
+//   customerProfile CustomerProfile @relation(fields: [customerProfileId], references: [id])
+//   customerProfileId Int
+//   product String
+//   amount  Int
+//   createdAt DateTime  @default(now())
+
+// }
+
+
+model DriverReport {
+  id  String  @id @default(uuid())
+  driverId  Int // Driver this report belongs
+  driver  User  @relation("DriverReports",fields: [driverId], references: [id])
+
+  createdById Int // Supervisor who submitted this report
+  createdBy User @relation("SupervisorCreatedReports", fields: [createdById], references: [id])
+
+  reportDate  DateTime  @default(now()) // When the report is submitted. Can be used for daily filtering
+
+  loads DriverLoad[] // Relation to all loads of the day
+
+
+  quantitySold  Int //Total Number of bags sold
+  giftQty Int @default(0) // The free bags given to customers. Inventory that doesn't bring revenue
+  returnedQty Int @default(0) // Bags returned (unsold). Inventory that doesn't bring revenue
+  wasteQty  Int @default(0) //Damaged/burst bags. Inventory that doesn't bring revenue
+
+  debtAmount  Float @default(0.0) // New customer debt for the day. New unpaid sales
+  oldDebtPaid Float @default(0.0) // Old debts that were paid today
+
+  pricePerBag Float // The current price per bag (from manager setting) at time of submission
+  amountSold  Float // Auto-calculated: quantitySold  * pricePerBag
+  receivedAmount  Float // Auto-calculated: amountSold - debtAmount + oldDebtPaid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  //This links this report to the assistants that helped
+  assistants  DriverReportAssistant[] //One report can have many assistants
+
+  //♦️ New fields for for approval flow
+  approved  Boolean? // null = pending, true = approved, false = rejected
+  approvalReason  String? // Rejection/approval note from the driver
+  approvedAt  DateTime? // Timestamp when the driver approved/rejected
+  driverReportAudit DriverReportAudit[]
+
+  // Backlog fields: if a report is created as part of a manager-granted backlog
+  isBacklogged Boolean @default(false)
+  backloggedAt DateTime?
+  backlogRequestId Int?
+  backlogRequest BacklogRequest? @relation("BacklogDriverReports", fields: [backlogRequestId], references: [id])
+}
+
+model DriverLoad{
+  id  String  @id @default(uuid())
+  driver  User  @relation(fields: [driverId], references: [id])
+  driverId  Int
+  report  DriverReport  @relation(fields: [reportId], references: [id])
+  reportId  String
+
+  loadTime  DateTime  @default(now()) // When this load was taken
+  quantity  Int // Number of bags taken in this load
+  isFirstLoad Boolean @default(false) // Helps flag the initial load
+
+  createdAt DateTime  @default(now())
+}
+
+model PriceSetting {
+  id  String  @id @default(uuid()) // Generates UUID (unique string identifier)
+
+  pricePerBag Float // Price per bag eg: 8 cedis per bag of water
+
+  commissionPerBag  Float // Commission per bag for the driver
+  driverShare Float @default(0.5) // Share eligible by the driver
+  assistantShare  Float @default(0.25) // share eligible by the drivers assistants/mates
+
+  // Bagger rate and commission
+  baggerRatePer100  Float @default(50) // Say 50 cedis per bags bagged
+  commissionBagger  Float @default(0.3) // Optional to pass by the manager but is always 0.3
+
+  palletRatePerUnit Float @default(50.0)// Palleter Rates
+
+  effectiveDate DateTime  @default(now()) // Some place holder to tell when a pricing took effect as it can be changed/set by the manager
+  createdAt DateTime  @default(now()) // When the record was created. Shouldn't be changed in order to backdate
+  updatedAt DateTime  @updatedAt
+}
+
+// ‼️=============================
+// ===========Salary Models========
+// ‼️=============================
+model SalaryAdvance {
+  id  String  @id @default(uuid()) // Unique ID for the salary advance
+  employee  EmployeeProfile @relation(fields: [employeeId], references: [id])
+  employeeId  Int
+  amount  Float // Amount given by the manager
+  remainingAmount Float @default(0.0)
+  cleared Boolean @default(false)
+  clearedAt DateTime?
+  reason  String? // Reason of the employee. Optional note (e.g., "transport", "emergency")
+  dateIssued  DateTime  @default(now()) // Date the salary advance was given
+}
+
+model BaggingRecord {
+  id  String  @id @default(uuid()) // Unique ID for the bagging record`
+  bagger  User @relation("BaggerApprovals",fields: [baggerId], references: [id])
+  baggerId  Int // The Id of the Employee
+
+  createdById Int // Supervisor who submitted this record
+  createdBy User @relation("SupervisorCreatedBags", fields: [createdById], references: [id])
+
+  bagsCount Int // Number of bags they bagged
+  recordDate  DateTime  @default(now()) // Date the bagging work was done
+
+  baggerRatePer100  Float @default(50.0)// Rate for calculation of the salary
+
+  createdAt DateTime @default(now())
+
+  // Audit rows for operations on this bagging record
+  baggingRecordAudit BaggingRecordAudit[]
+
+  //♦️ New fields for for approval flow
+  approved  Boolean? // null = pending, true = approved, false = rejected
+  approvalReason String? // Reason if rejected
+  approvedAt  DateTime? // when bagger approved/rejected
+
+  // Backlog fields for bagging records
+  isBacklogged Boolean @default(false)
+  backloggedAt DateTime?
+  backlogRequestId Int?
+  backlogRequest BacklogRequest? @relation("BacklogBaggingRecords", fields: [backlogRequestId], references: [id])
+}
+
+// Backlog request model: supervisor requests manager permission to backfill reports
+model BacklogRequest {
+  id            Int      @id @default(autoincrement())
+  supervisorId  Int
+  supervisor    User     @relation("BacklogRequestSupervisor", fields: [supervisorId], references: [id])
+  reportType    BacklogReportType
+  startDate     DateTime
+  endDate       DateTime
+  requestedAt   DateTime @default(now())
+  status        BacklogStatus @default(PENDING)
+  managerId     Int?
+  manager       User?    @relation("BacklogRequestManager", fields: [managerId], references: [id])
+  grantedAt     DateTime?
+  durationHours Int?
+  expiresAt     DateTime?
+  maxReports    Int?
+  note          String?
+  reason        String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Back-reference relations
+  driverReports DriverReport[] @relation("BacklogDriverReports")
+  baggingRecords BaggingRecord[] @relation("BacklogBaggingRecords")
+
+  @@index([supervisorId])
+  @@index([managerId])
+}
+
+enum BacklogStatus {
+  PENDING
+  GRANTED
+  REJECTED
+  EXPIRED
+}
+
+enum BacklogReportType {
+  DRIVER
+  BAGGER
+}
+
+model SalaryRecord {
+  id  String  @id @default(uuid()) // Unique ID for the salary record
+  employee  EmployeeProfile @relation(fields: [employeeId], references: [id])
+  employeeId  Int // The Id of the Employee. i.e employee who the salary belongs to
+  role  String  // e.g. 'driver', 'bagger'
+  startDate DateTime // the start date of the salary record. Start of the salary calculation period
+  endDate DateTime // the end date of the salary record. End of the salary calculation period
+  grossAmount Float // the gross amount of the salary record. Total amount earned before deductions
+  advances  Float // To calculate total advances during period. Total amount deducted for advances
+  netAmount Float // gross - advances. Total amount earned after deductions
+  generatedAt DateTime  @default(now()) // the date the salary record was generated
+  outstandingAdvances Float @default(0.0) // This is to track the old advances that was not deducted(because the amount was more than the salary earned that month) for the netAmount (the salary of the employee) 
+  // Additional persisted totals to make salary breakdowns fast and immutable
+  totalDebt Float @default(0.0) // Sum of debtAmount across reports in the period
+  totalOldDebtPaid Float @default(0.0) // Sum of oldDebtPaid across reports in the period
+  netDebt Float @default(0.0) // Sum of per-report net debt (debtAmount - oldDebtPaid, floored at 0)
+  driverDebtShare Float @default(0.0) // Total driver-side debt deduction (usually 50% of netDebt)
+  assistantCombinedDebtShare Float @default(0.0) // Total assistants' side of debt
+  quantitySold Int @default(0) // Total bags sold in the period
+  commissionEarned Float @default(0.0) // Commission/bonus paid to employee (if applicable)
+  fixedSalary Float @default(0.0) // Any fixed salary component applied for the period
+  details Json? // Optional JSON blob containing per-report and per-assistant breakdown for auditing
+}
+
+model BagDeliveryRecord {
+  // This table stores deliveries of bag bundles from suppliers, which is recorded by manager only
+  id  String  @id @default(uuid()) // Unique ID
+  manager EmployeeProfile @relation(fields: [managerId], references: [id])
+  managerId Int // ID of Manager who recorded the delivery
+  quantity  Int // Number of bags delivered
+  deliveryDate  DateTime @default(now()) // When the bags were delivered
+  supplier  String? //Optional for supplier name
+  notes String? // Optional notes
+}
+
+model DriverReportAssistant {
+  id  String  @id @default(cuid())
+
+  // Foreign Key to the report
+  // Link to the report
+  driverReport  DriverReport  @relation(fields: [driverReportId], references: [id])
+  driverReportId  String
+
+  // Foreign key to the assistant (employee profile)
+  // Link to the assistant - should point to EmployeeProfile
+  assistant EmployeeProfile @relation("AssistantReports", fields: [assistantId], references: [id])
+  assistantId Int
+
+  // Prevent assigning the same assistant to the same report twice
+  @@unique([driverReportId, assistantId])
+}
+
+model PalletingRecord {
+  id  String  @id @default(uuid())
+  palleterId  Int
+  palleter  EmployeeProfile @relation(fields: [palleterId], references: [id])
+  quantity  Int
+  date  DateTime @default(now())
+
+  palletRatePerUnit Float @default(50.0)
+
+  createdAt DateTime @default(now())
+}
+
+// This Model/Table stores fixed salary values for roles that do not depend on quantity or performance. eg. Manager etc
+model fixedSalarySetting {
+  id  String @id @default(uuid()) // Unique ID for the fixed salary setting
+
+  department  String // Department of the employee, eg. 'operator', 'manager'
+  amount  Float // Fixed salary amount for that department
+
+  createdById Int // The manager who set this fixed salary
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now()) // When the fixed salary setting was created
+}
+
+model PasswordReset {
+  id  String  @id @default(cuid())
+  user  User  @relation(fields: [userId], references: [id])
+  userId  Int // The user requesting the password reset
+
+  otpHash String // Hashed version of the OTP (encrypted version)
+  otpExpiresAt  DateTime // When the OTP will expire. Currently setting it to 10 mins
+
+  attempts  Int @default(0) // Number of times the user has tried entering an OTP (wrong entries increment this counter)
+  maxAttempts Int @default(5) // Maximum allowed wrong attempts before locking the user out
+
+  lockUntil DateTime? // Time user would be locked out of the system for
+  requestCount  Int @default(0) // How many times reset was requested 
+  lastRequestAt DateTime? // Last time a reset was requested
+
+  ipAddress String? // IP of requester (Helps to detect multiple suspicious attempts)
+
+  createdAt DateTime @default(now())
+  updatedAte  DateTime  @updatedAt 
+}
+
+enum ExpenseCategory {
+  Fuel
+  Maintenance
+  Electricity
+  Equipment
+  Miscellaneous
+  MachineOil
+  Others
+}
+
+model Expense {
+  id  Int @id @default(autoincrement()) // Unique identifier for each expense record which auto-increments
+  category  ExpenseCategory // The type of expense using predefined categories
+  description String? // Optional Notes for something small about the expense
+  amount  Float // The cost of the expense in currency
+  expenseDate DateTime // The date the expense was made, not necessarily the date it was recorded in the system
+  managerId Int // ID of the manager who recorded this expense. This is actually linked to the User Table to ensure only managers can create
+  manager User @relation(fields: [managerId], references: [id]) // The relationship where every expense belongs to a User (who must be a Manager)
+  createdAt DateTime @default(now()) // Timestamp for when the record was first created in the system.
+  updatedAt DateTime @updatedAt //Timestamp that updates automatically whenever the record is modified
+}
+
+model Announcement {
+  id  Int @id @default(autoincrement()) // Unique identifier for each announcement
+  title String // Short Headline of the announcement
+  content String // Full text/details of the announcement
+  createdAt DateTime @default(now()) // Automatically set when created
+  updatedAt DateTime @updatedAt // Automatically updated whenever edited
+  isActive  Boolean @default(true) // Manager can mark as active/inactive
+  expiresAt DateTime? //Optional expiry date for auto-hiding announcements
+  createdBy Int // The manager (userId) who created the announcement
+  manager User @relation(fields: [createdBy], references: [id]) //The relation to the User Model
+
+  audiences AudienceOnAnnouncement[] // For audience-specific announcement
+}
+
+model AudienceOnAnnouncement {
+  id  Int @id @default(autoincrement())
+  audience  Audience
+  announcementId  Int
+  announcement  Announcement @relation(fields: [announcementId], references: [id])
+
+}
+
+enum Audience {
+  CUSTOMER // Customer only
+  EMPLOYEE // Employees only
+  SUPERVISOR // Supervisor only
+}
+
+model ScreeningCode {
+  id  Int @id @default(autoincrement()) // Unique identifier 
+  codeHash  String // Hashed 6-digit code
+  createdAt DateTime @default(now()) // When the code was generated
+  revokedAt DateTime? // When the code was revoked
+  expiresAt DateTime // When the code will expire
+  revoked Boolean @default(false) // If true, then the code is invalid. This revoked is to enable the user MANAGER no longer make a particular code active anymore.
+  createdBy Int // Manager who created it
+  creator User @relation(fields: [createdBy], references: [id])
+
+  targetRole  Role // Which type of user this code is for
+}
+
+model DriverReportAudit {
+  id  String @id @default(uuid())
+  reportId  String
+  report DriverReport @relation(fields: [reportId], references: [id])
+  action  String // eg: 'APPROVE = TRUE', 'REJECT = FALSE', 'ASSIGN_ASSISTANT'
+  performedById Int
+  performedByUser User  @relation(fields: [performedById], references: [id])
+  reason  String? // Optional text (eg: rejection reason)
+  meta  Json? // Optional JSON payload with extra data (loads, amounts, etc.)
+  createdAt DateTime @default(now())
+
+  @@index([reportId])
+}
+
+// Audit rows for bagging records (created by supervisors/managers)
+model BaggingRecordAudit {
+  id String @id @default(uuid())
+  recordId String
+  record BaggingRecord @relation(fields: [recordId], references: [id])
+  action String // e.g. 'CREATE', 'APPROVED', 'REJECTED'
+  performedById Int
+  performedByUser User @relation(fields: [performedById], references: [id])
+  reason String?
+  meta Json?
+  createdAt DateTime @default(now())
+
+  @@index([recordId])
+}

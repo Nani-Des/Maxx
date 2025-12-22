@@ -1,0 +1,24 @@
+# Environment variables
+.env
+
+# Dependencies
+node_modules/
+package-lock.json
+
+# Generated files
+/src/generated/prisma/
+authEvent.log
+
+# Testing
+/src/testing/
+/src/testing/**/*
+/Frontend/lib/constants/
+/Frontend/lib/constants/api_constants.dart
+
+# IDE
+/.vscode/
+../.vscode/
+
+# Frontend sensitive files
+/Frontend/lib/constants/api_constants.dart
+../Frontend/lib/constants/api_constants.dart

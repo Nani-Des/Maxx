@@ -1,0 +1,13 @@
+-- CreateTable
+CREATE TABLE "PriceSetting" (
+    "id" TEXT NOT NULL,
+    "pricePerBag" DOUBLE PRECISION NOT NULL,
+    "commissionDriver" DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+    "commissionAssistant" DOUBLE PRECISION NOT NULL DEFAULT 0.25,
+    "commissionBagger" DOUBLE PRECISION NOT NULL DEFAULT 0.3,
+    "effectiveDate" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "PriceSetting_pkey" PRIMARY KEY ("id")
+);
